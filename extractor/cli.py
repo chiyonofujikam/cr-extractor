@@ -67,7 +67,9 @@ def main():
         args.query_file,
         args.output
     )
-    cr_ext.extract_cr()
+    rows_data, excel_file_path = cr_ext.extract_cr()
+    if excel_file_path:
+        print(f"Excel file saved to: {excel_file_path}")
 
 if __name__ == "__main__":
     main()

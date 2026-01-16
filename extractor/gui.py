@@ -1,54 +1,55 @@
 import logging
+import os
+import subprocess
+import sys
 import threading
 import textwrap
 from pathlib import Path
-from tkinter import (BOTH, DISABLED, END, LEFT, NORMAL, WORD, StringVar, X, Y,
+from tkinter import (BOTH, DISABLED, END, LEFT, NORMAL, RIGHT, WORD, StringVar, X, Y,
                      filedialog, messagebox)
 
-from ttkbootstrap import Button, Entry, Frame, Label, Labelframe, Notebook, Scrollbar, Treeview, Window
-from ttkbootstrap.scrolled import ScrolledText
+from ttkbootstrap import Button, Entry, Frame, Label, Labelframe, Scrollbar, Treeview, Window
 
 from extractor.cr_extractor import CRExtractorToExcel
 from extractor.document_processor import RevisionTableExtractor
 from extractor.utils import setup_logging
 
+COLUMN_WIDTHS = {
+    "REQUIREMENT IMPACT": 400,
+    "SCHEDULED VERSION": 180,
+    "PRODUCT VERSION": 180,
+    "VALIDATION DESCRIPTION": 300,
+    "VALIDATION STATUS": 180,
+    "Crs 'atvcm'": 200,
+    "Crs 'ANOVTE'": 200,
+    "default": 150
+}
 
-class TextHandler(logging.Handler):
-    """
-    Custom logging handler that writes to a tkinter Text widget.
-    """
-    def __init__(self, text_widget):
-        """
-        Initialize the TextHandler.
+COLUMN_ANCHORS = {
+    "VALIDATION STATUS": "center",
+    "default": "w"
+}
 
-        Args:
-            text_widget: Tkinter Text widget or ScrolledText widget to write logs to.
+WRAP_WIDTHS = {
+    "REQUIREMENT IMPACT": 60,
+    "VALIDATION DESCRIPTION": 50,
+    "default": 30
+}
 
-        Example:
-            >>> text_handler = TextHandler(log_text_widget)
-            >>> logger.addHandler(text_handler)
-        """
-        super().__init__()
-        self.text_widget = text_widget.text if hasattr(text_widget, 'text') else text_widget
-        self.container_widget = text_widget
+STATUS_TAGS = {
+    "VALIDATED": "status_validated",
+    "UNKNOWN": "status_unknown",
+    "TO BE REVIEWED": "status_to_be_reviewed",
+    "NOT VALIDATED": "status_not_validated"
+}
 
-    def emit(self, record):
-        """
-        Emit a log record to the text widget.
-
-        Args:
-            record: LogRecord instance containing log information.
-
-        Example:
-            Called automatically by logging framework when a log message is emitted.
-        """
-        msg = self.format(record)
-        def append():
-            self.text_widget.config(state=NORMAL)
-            self.text_widget.insert(END, msg + '\n')
-            self.text_widget.see(END)
-            self.text_widget.config(state=DISABLED)
-        self.container_widget.after(0, append)
+STATUS_COLORS = {
+    "status_validated": "#C8E6C9",
+    "status_unknown": "#FFE0B2",
+    "status_to_be_reviewed": "#FFCDD2",
+    "status_not_validated": "#FFCDD2",
+    "status_default": ""
+}
 
 
 class ExtractorGUI:
@@ -72,7 +73,7 @@ class ExtractorGUI:
         """
         self.root = root
         self.root.title("CR Extractor")
-        self.root.geometry("900x700")
+        self.root.geometry("1100x800")
 
         self.doc_dir_var = StringVar()
         self.query_file_var = StringVar()
@@ -99,13 +100,6 @@ class ExtractorGUI:
         main_frame = Frame(self.root, padding="10")
         main_frame.pack(fill=BOTH, expand=True)
 
-        title_label = Label(
-            main_frame,
-            text="CR Extractor",
-            font=("Arial", 16, "bold")
-        )
-        title_label.pack(pady=(0, 20))
-
         file_frame = Labelframe(main_frame, text="File Selection", padding="10")
         file_frame.pack(fill=X, pady=(0, 10))
 
@@ -113,40 +107,77 @@ class ExtractorGUI:
         doc_dir_frame.pack(fill=X, pady=5)
         Label(doc_dir_frame, text="Document Directory:", width=20).pack(side=LEFT, padx=(0, 5))
         Entry(doc_dir_frame, textvariable=self.doc_dir_var, width=50).pack(side=LEFT, fill=X, expand=True, padx=(0, 5))
-        Button(doc_dir_frame, text="Browse", command=self.browse_doc_dir, width=12).pack(side=LEFT)
+        Button(
+            doc_dir_frame, text="Browse",
+            command=self.browse_doc_dir, width=12
+        ).pack(side=LEFT)
 
         query_file_frame = Frame(file_frame)
         query_file_frame.pack(fill=X, pady=5)
         Label(query_file_frame, text="Query File:", width=20).pack(side=LEFT, padx=(0, 5))
         Entry(query_file_frame, textvariable=self.query_file_var, width=50).pack(side=LEFT, fill=X, expand=True, padx=(0, 5))
-        Button(query_file_frame, text="Browse", command=self.browse_query_file, width=12).pack(side=LEFT)
+        Button(
+            query_file_frame, text="Browse",
+            command=self.browse_query_file, width=12
+        ).pack(side=LEFT)
 
         output_dir_frame = Frame(file_frame)
         output_dir_frame.pack(fill=X, pady=5)
         Label(output_dir_frame, text="Output Directory:", width=20).pack(side=LEFT, padx=(0, 5))
         Entry(output_dir_frame, textvariable=self.output_dir_var, width=50).pack(side=LEFT, fill=X, expand=True, padx=(0, 5))
-        Button(output_dir_frame, text="Browse", command=self.browse_output_dir, width=12).pack(side=LEFT)
+        Button(
+            output_dir_frame, text="Browse",
+            command=self.browse_output_dir, width=12
+        ).pack(side=LEFT)
+
+        treeview_frame = Frame(main_frame)
+        treeview_frame.pack(fill=BOTH, expand=True, padx=5, pady=(10, 5))
+
+        columns = (
+            "FONCTION", "VERSION", "CR",
+            "SITE", "SCHEDULED VERSION",
+            "PRODUCT VERSION",
+            "REQUIREMENT IMPACT",
+            "VALIDATION DESCRIPTION",
+            "Crs 'atvcm'",
+            "Crs 'ANOVTE'",
+            "VALIDATION STATUS"
+        )
+        self.treeview = Treeview(treeview_frame, columns=columns, show="headings", height=20)
+
+        column_colors = {
+            "FONCTION": "#E3F2FD",
+            "VERSION": "#E1F5FE",
+            "CR": "#F3E5F5",
+            "SITE": "#E8F5E9",
+            "SCHEDULED VERSION": "#FFF9C4",
+            "PRODUCT VERSION": "#FCE4EC",
+            "REQUIREMENT IMPACT": "#FFF3E0",
+            "VALIDATION DESCRIPTION": "#E0F2F1",
+            "VALIDATION STATUS": "#F1F8E9",
+            "Crs 'atvcm'": "#FFF9C4",
+            "Crs 'ANOVTE'": "#FFF9C4"
+        }
+
+        for col in columns:
+            self.treeview.heading(col, text=col)
+            width = COLUMN_WIDTHS.get(col, COLUMN_WIDTHS["default"])
+            anchor = COLUMN_ANCHORS.get(col, COLUMN_ANCHORS["default"])
+            self.treeview.column(col, width=width, anchor=anchor)
+
+        self.column_colors = column_colors
+        self.setup_treeview_tags()
+        self.treeview_scrollbar_y = Scrollbar(treeview_frame, orient="vertical", command=self.treeview.yview)
+        self.treeview_scrollbar_x = Scrollbar(treeview_frame, orient="horizontal", command=self.treeview.xview)
+        self.treeview.configure(yscrollcommand=self.treeview_scrollbar_y.set, xscrollcommand=self.treeview_scrollbar_x.set)
+        self.treeview.grid(row=0, column=0, sticky="nsew")
+        self.treeview_scrollbar_y.grid(row=0, column=1, sticky="ns")
+        self.treeview_scrollbar_x.grid(row=1, column=0, sticky="ew")
+        treeview_frame.grid_rowconfigure(0, weight=1)
+        treeview_frame.grid_columnconfigure(0, weight=1)
 
         button_frame = Frame(main_frame)
-        button_frame.pack(fill=X, pady=10)
-
-        self.start_button = Button(
-            button_frame,
-            text="Start Processing",
-            command=self.start_processing,
-            bootstyle="success",
-            width=20
-        )
-        self.start_button.pack(side=LEFT, padx=5)
-
-        self.clear_button = Button(
-            button_frame,
-            text="Clear Logs",
-            command=self.clear_logs,
-            bootstyle="secondary",
-            width=20
-        )
-        self.clear_button.pack(side=LEFT, padx=5)
+        button_frame.pack(fill=X, pady=(10, 0))
 
         self.exit_button = Button(
             button_frame,
@@ -155,72 +186,27 @@ class ExtractorGUI:
             bootstyle="danger",
             width=20
         )
-        self.exit_button.pack(side=LEFT, padx=5)
+        self.exit_button.pack(side=RIGHT, padx=5)
 
-        notebook_frame = Frame(main_frame)
-        notebook_frame.pack(fill=BOTH, expand=True, pady=(10, 0))
-
-        self.notebook = Notebook(notebook_frame)
-        self.notebook.pack(fill=BOTH, expand=True)
-
-        log_tab = Frame(self.notebook)
-        self.notebook.add(log_tab, text="Logs")
-        self.log_text = ScrolledText(log_tab, height=20, wrap=WORD, state=DISABLED)
-        self.log_text.pack(fill=BOTH, expand=True)
-
-        data_tab = Frame(self.notebook)
-        self.notebook.add(data_tab, text="Data")
-        
-        treeview_frame = Frame(data_tab)
-        treeview_frame.pack(fill=BOTH, expand=True, padx=5, pady=5)
-        
-        columns = ("FONCTION", "CR", "SITE", "REQUIREMENT IMPACT")
-        self.treeview = Treeview(treeview_frame, columns=columns, show="headings", height=20)
-        
-        column_colors = {
-            "FONCTION": "#E3F2FD",
-            "CR": "#F3E5F5",
-            "SITE": "#E8F5E9",
-            "REQUIREMENT IMPACT": "#FFF3E0"
-        }
-        
-        for col in columns:
-            self.treeview.heading(col, text=col)
-            self.treeview.column(col, width=150, anchor="w")
-        
-        self.treeview.column("REQUIREMENT IMPACT", width=400)
-        
-        self.column_colors = column_colors
-        self.setup_treeview_tags()
-        
-        self.treeview_scrollbar_y = Scrollbar(treeview_frame, orient="vertical", command=self.treeview.yview)
-        self.treeview_scrollbar_x = Scrollbar(treeview_frame, orient="horizontal", command=self.treeview.xview)
-        self.treeview.configure(yscrollcommand=self.treeview_scrollbar_y.set, xscrollcommand=self.treeview_scrollbar_x.set)
-        
-        self.treeview.grid(row=0, column=0, sticky="nsew")
-        self.treeview_scrollbar_y.grid(row=0, column=1, sticky="ns")
-        self.treeview_scrollbar_x.grid(row=1, column=0, sticky="ew")
-        
-        treeview_frame.grid_rowconfigure(0, weight=1)
-        treeview_frame.grid_columnconfigure(0, weight=1)
+        self.start_button = Button(
+            button_frame,
+            text="Start Processing",
+            command=self.start_processing,
+            bootstyle="success",
+            width=20
+        )
+        self.start_button.pack(side=RIGHT, padx=5)
 
     def setup_logging(self):
         """
-        Set up logging to display in the GUI.
+        Set up logging.
 
-        Configures logging handlers to display log messages in the GUI's text widget.
+        Configures logging handlers.
 
         Example:
             Called automatically during initialization.
         """
         setup_logging(verbose=False)
-
-        root_logger = logging.getLogger()
-        text_handler = TextHandler(self.log_text)
-        text_handler.setLevel(logging.DEBUG)
-        formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
-        text_handler.setFormatter(formatter)
-        root_logger.addHandler(text_handler)
 
         logger = logging.getLogger(__name__)
         logger.info("GUI initialized")
@@ -266,20 +252,6 @@ class ExtractorGUI:
         directory = filedialog.askdirectory(title="Select Output Directory")
         if directory:
             self.output_dir_var.set(directory)
-
-    def clear_logs(self):
-        """
-        Clear the log text widget.
-
-        Removes all text from the log display area.
-
-        Example:
-            Called when user clicks the "Clear Logs" button.
-        """
-        text_widget = self.log_text.text if hasattr(self.log_text, 'text') else self.log_text
-        text_widget.config(state=NORMAL)
-        text_widget.delete(1.0, END)
-        text_widget.config(state=DISABLED)
 
     def validate_inputs(self):
         """
@@ -346,12 +318,15 @@ class ExtractorGUI:
             dataset_list = rev_table_ext.process_all()
 
             self.cr_extractor = CRExtractorToExcel(dataset_list, query_file, output_dir)
-            self.cr_extractor.extract_cr()
+            rows_data, excel_file_path = self.cr_extractor.extract_cr()
 
             self.root.after(0, self.update_dataframe_display)
 
             logger.info("Processing completed successfully!")
-            messagebox.showinfo("Success", "Processing completed successfully!")
+            if excel_file_path and excel_file_path.exists():
+                self.root.after(0, lambda: self.ask_open_file(excel_file_path))
+            else:
+                messagebox.showinfo("Success", "Processing completed successfully!")
 
         except Exception as e:
             logger.error(f"Error during processing: {e}", exc_info=True)
@@ -386,12 +361,16 @@ class ExtractorGUI:
         Creates tags for each column to apply different background colors.
         Since Treeview doesn't support per-cell backgrounds, rows cycle through
         column colors creating visual distinction.
+        Also sets up validation status tags for row-level coloring.
 
         Example:
             Called automatically during UI setup.
         """
         for col_name, color in self.column_colors.items():
             tag_name = f"col_{col_name.replace(' ', '_')}"
+            self.treeview.tag_configure(tag_name, background=color)
+
+        for tag_name, color in STATUS_COLORS.items():
             self.treeview.tag_configure(tag_name, background=color)
 
     def wrap_text(self, text, width=50):
@@ -435,20 +414,67 @@ class ExtractorGUI:
             values = []
             for col in df.columns:
                 cell_value = row[col]
-                if col == "REQUIREMENT IMPACT":
-                    wrapped_text = self.wrap_text(cell_value, width=60)
-                    values.append(wrapped_text)
+                if col == "VALIDATION STATUS":
+                    values.append(str(cell_value) if cell_value else "")
                 else:
-                    wrapped_text = self.wrap_text(cell_value, width=30)
+                    wrap_width = WRAP_WIDTHS.get(col, WRAP_WIDTHS["default"])
+                    wrapped_text = self.wrap_text(cell_value, width=wrap_width)
                     values.append(wrapped_text)
-            
+
+            validation_status = str(row.get("VALIDATION STATUS", "")).strip().upper()
+            status_tag = STATUS_TAGS.get(validation_status, "status_default")
+
             col_idx = row_idx % len(df.columns)
             col_tag = f"col_{df.columns[col_idx].replace(' ', '_')}"
-            item = self.treeview.insert("", END, values=values, tags=(col_tag,))
-        
+            item = self.treeview.insert("", END, values=values, tags=(col_tag, status_tag))
+
         for col in df.columns:
-            self.treeview.column(col, width=150, anchor="w")
-        self.treeview.column("REQUIREMENT IMPACT", width=400)
+            width = COLUMN_WIDTHS.get(col, COLUMN_WIDTHS["default"])
+            anchor = COLUMN_ANCHORS.get(col, COLUMN_ANCHORS["default"])
+            self.treeview.column(col, width=width, anchor=anchor)
+
+    def ask_open_file(self, file_path: Path):
+        """
+        Ask the user if they want to open the Excel file.
+
+        Args:
+            file_path: Path to the Excel file to potentially open.
+
+        Example:
+            Called after processing completes successfully.
+        """
+        response = messagebox.askyesno(
+            "File Saved",
+            f"Processing completed successfully!\n\n"
+            f"File saved to:\n{file_path}\n\n"
+            f"Would you like to open the file now?",
+            icon="question"
+        )
+
+        if not response:
+            return
+
+        try:
+            if os.name == 'nt':
+                os.startfile(file_path)
+            elif os.name == 'posix':
+                if sys.platform == 'darwin':
+                    subprocess.run(['open', str(file_path)])
+                else:
+                    subprocess.run(['xdg-open', str(file_path)])
+            else:
+                subprocess.run(['open', str(file_path)], check=False)
+
+            logger = logging.getLogger(__name__)
+            logger.info(f"Opened file: {file_path}")
+        except Exception as e:
+            logger = logging.getLogger(__name__)
+            logger.error(f"Could not open file: {e}")
+            messagebox.showerror(
+                "Error",
+                f"Could not open the file:\n{str(e)}\n\n"
+                f"File location: {file_path}"
+            )
 
     def shutdown(self):
         """
@@ -470,7 +496,6 @@ class ExtractorGUI:
         logger.info("Application shutting down")
         self.root.quit()
         self.root.destroy()
-
 
 def main():
     """

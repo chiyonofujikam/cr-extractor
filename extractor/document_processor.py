@@ -135,37 +135,37 @@ class RevisionTableExtractor:
             logger.warning(f"No headers found in {doc_path.name}")
             return None
 
-        function_name, version_to_match = get_function_name_and_version(doc_path)
-        if not version_to_match:
+        function_name, versions_to_match = get_function_name_and_version(doc_path)
+        if not versions_to_match or not versions_to_match[0]:
             logger.warning(f"No version found in {doc_path.name}")
             return None
 
+        versions_set = set(v for v in versions_to_match if v)
         filtered_rows = list(
             row for row in rows
-            if row.get(headers[0], "").strip() == version_to_match
+            if row.get(headers[0], "").strip() in versions_set
         )
 
         if not filtered_rows:
-            logger.warning(f"No rows found in {doc_path.name} matching version '{version_to_match}'")
+            logger.warning(f"No rows found in {doc_path.name} matching versions {versions_to_match}")
             return None
 
         last_column_header = headers[-1]
         for row in filtered_rows:
             if last_column_header not in row:
                 continue
+
             row[last_column_header] = list(
                 line.strip().replace("\t", " ")
                 for line in str(row[last_column_header]).split('\n')
                 if line.strip()
             )
-        logger.info(f"Filtered to {len(filtered_rows)} row(s) matching version '{version_to_match}'")
-
+        logger.info(f"Filtered to {len(filtered_rows)} row(s) matching versions {versions_to_match}")
         output_data["json_path"] = json_path.name
         output_data["rows"] = filtered_rows
         output_data["function_name"] = function_name
-        output_data["version"] = version_to_match
-
-        # save_json(output_data, json_path)
+        output_data["version"] = versions_to_match[0]
+        output_data["versions"] = versions_to_match
         return output_data
 
     def process_all(self) -> List[Path]:

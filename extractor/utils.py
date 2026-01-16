@@ -9,24 +9,25 @@ from docx.table import Table
 SUPPORTED_EXTENSIONS = ['.docx']
 UNSUPPORTED_EXTENSIONS = ['.doc']
 
-def get_function_name_and_version(doc_path: Path) -> Tuple[str, str]:
+def get_function_name_and_version(doc_path: Path) -> Tuple[str, Tuple[str, ...]]:
     """
     Extract the function name and version from a document filename.
 
     Function name: last 3-letter alpha part of the stem, or stem if not found.
     Version: second part (index 1) after splitting by '_', or empty string.
+    Returns the specified version plus the three alphabetically preceding versions.
 
     Args:
         doc_path: Path to the document file.
 
     Returns:
-        Tuple[str, str]: (function_name, version)
+        Tuple[str, Tuple[str, ...]]: (function_name, (version, prev1, prev2, prev3))
 
     Example:
         >>> path = Path("HSD0000784046_M0_AVELIA_TCMS_SwDS_DRS_RC1.docx")
-        >>> func, version = get_function_name_and_version(path)
-        >>> print(func, version)
-        ('DRS', 'M0')
+        >>> func, versions = get_function_name_and_version(path)
+        >>> print(func, versions)
+        ('DRS', ('M0', 'L0', 'K0', 'J0'))
     """
     doc_name_parts = doc_path.stem.split('_')
     version = doc_name_parts[1] if len(doc_name_parts) > 1 else ""
@@ -38,7 +39,25 @@ def get_function_name_and_version(doc_path: Path) -> Tuple[str, str]:
         ),
         doc_path.stem
     )
-    return func_name, version
+
+    versions = []
+    if version:
+        if len(version) >= 1 and version[0].isalpha():
+            letter = version[0].upper()
+            number = version[1:] if len(version) > 1 else ""
+
+            for i in range(4):
+                prev_letter_ord = ord(letter) - i
+                if prev_letter_ord < ord('A'):
+                    break
+                prev_letter = chr(prev_letter_ord)
+                versions.append(prev_letter + number)
+        else:
+            versions = [version]
+    else:
+        versions = [""]
+
+    return func_name, tuple(versions)
 
 def setup_logging(verbose: bool = False):
     """

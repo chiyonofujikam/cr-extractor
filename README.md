@@ -40,6 +40,27 @@ Or install the package in editable mode:
 uv pip install -e .
 ```
 
+### Troubleshooting
+
+#### Windows/OneDrive Hardlink Error
+
+If you encounter an error like "Impossible d'exécuter l'opération de cloud sur un fichier comportant des liaisons permanentes" (os error 396) when running `uv sync`, this is due to OneDrive not supporting hardlinks. 
+
+**Solution:** Set the `UV_CACHE_DIR` environment variable to a location outside OneDrive:
+
+**PowerShell:**
+```powershell
+$env:UV_CACHE_DIR="C:\temp\uv-cache"
+uv sync
+```
+
+**To make it permanent**, add this to your PowerShell profile:
+```powershell
+$env:UV_CACHE_DIR="C:\temp\uv-cache"
+```
+
+Or set it as a system environment variable through Windows Settings.
+
 ## Usage
 
 ### Graphical User Interface (GUI)
